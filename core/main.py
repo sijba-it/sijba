@@ -92,6 +92,7 @@ async def main() -> None:
     # Configure web API
     configure_api(
         auth_token=cfg.get("auth_token"),
+        service_token=cfg.get("service_token"),
         webhook_token=cfg.get("webhook_token"),
         config_dir=config_dir,
         upload_dir=upload_dir,

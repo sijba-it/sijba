@@ -2,6 +2,7 @@
 from __future__ import annotations
 import asyncio
 import hmac
+import ipaddress
 import json
 import secrets
 import time
@@ -14,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from sse_starlette.sse import EventSourceResponse
 
+import core.authhash as authhash
 import core.config as config
 import core.log as log
 import core.channel_permissions as channel_permissions
@@ -39,6 +41,7 @@ app.add_middleware(
 )
 
 _auth_token: Optional[str] = None
+_service_token: Optional[str] = None  # second bearer for sidecars/connectors, separate from the login
 _webhook_token: Optional[str] = None
 _webhooks: dict = {}  # token -> name, from the `webhooks:` config block
 _config_dir: Path = Path(".")
@@ -49,9 +52,11 @@ MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 
 
 def configure(auth_token: Optional[str], webhook_token: Optional[str], config_dir: Path,
-              upload_dir: Path, webhooks: Optional[dict] = None) -> None:
-    global _auth_token, _webhook_token, _webhooks, _config_dir, _upload_dir
+              upload_dir: Path, webhooks: Optional[dict] = None,
+              service_token: Optional[str] = None) -> None:
+    global _auth_token, _service_token, _webhook_token, _webhooks, _config_dir, _upload_dir
     _auth_token = auth_token
+    _service_token = (service_token or "").strip() or None
     _webhook_token = webhook_token
     _webhooks = webhooks or {}
     _config_dir = config_dir
@@ -75,6 +80,8 @@ _tickets: dict[str, float] = {}  # ticket -> expires_at
 def _token_ok(candidate: Optional[str], expected: Optional[str]) -> bool:
     if not (candidate and expected):
         return False
+    if authhash.is_hash(expected):
+        return authhash.verify(candidate, expected)
     return hmac.compare_digest(candidate.encode(), expected.encode())
 
 
@@ -97,19 +104,42 @@ def _legacy_query_token(token: Optional[str], where: str) -> bool:
     return True
 
 
-def _authorized(headers, query_params, where: str) -> bool:
+_PROXY_HEADERS = ("x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip",
+                  "forwarded", "cf-connecting-ip", "cf-ray")
+
+
+def _is_internal(headers, client) -> bool:
+    """True for a request that stayed inside the cluster: it comes from loopback (a sidecar)
+    or a private address (a pod calling the Service) AND carries none of the headers the
+    ingress/Cloudflare add to everything that arrives from outside. The ClusterIP Service
+    is not reachable from outside, so the only external path is through the ingress."""
+    host = getattr(client, "host", None) if client is not None else None
+    try:
+        ip = ipaddress.ip_address(host or "")
+    except ValueError:
+        return False
+    if not (ip.is_loopback or not ip.is_global):
+        return False
+    return not any(h in headers for h in _PROXY_HEADERS)
+
+
+def _authorized(headers, query_params, where: str, internal: bool = False) -> bool:
+    """`internal`: see `_is_internal`. Only such requests may use the service token."""
     if not _auth_token:
         return True  # no auth configured
     scheme, _, credentials = (headers.get("authorization") or "").partition(" ")
-    if scheme.lower() == "bearer" and _token_ok(credentials.strip(), _auth_token):
-        return True
+    if scheme.lower() == "bearer":
+        bearer = credentials.strip()
+        if _token_ok(bearer, _auth_token) or (internal and _token_ok(bearer, _service_token)):
+            return True
     if _consume_ticket(query_params.get("ticket")):
         return True
     return _legacy_query_token(query_params.get("token"), where)
 
 
 def _check_auth(request: Request) -> None:
-    if not _authorized(request.headers, request.query_params, request.url.path):
+    if not _authorized(request.headers, request.query_params, request.url.path,
+                       internal=_is_internal(request.headers, request.client)):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
 
 
@@ -425,7 +455,8 @@ async def plugin_ws(websocket: WebSocket):
                           message started — e.g. a prompt typed on the phone and its answer)
       either direction:  {"type": "ping"} / {"type": "pong"}                (heartbeat)
     """
-    if not _authorized(websocket.headers, websocket.query_params, "/api/plugin/ws"):
+    if not _authorized(websocket.headers, websocket.query_params, "/api/plugin/ws",
+                    internal=_is_internal(websocket.headers, websocket.client)):
         _logger.warning(f"plugin_ws: rejected connection from {websocket.client} — bad/missing token")
         await websocket.close(code=4401)
         return
@@ -541,7 +572,8 @@ async def stream_logs(request: Request):
 @app.websocket("/api/ws/replies")
 async def ws_replies(websocket: WebSocket):
     """Live outbound events for web/app clients (replies, chunks, delivery_failed, …)."""
-    if not _authorized(websocket.headers, websocket.query_params, "/api/ws/replies"):
+    if not _authorized(websocket.headers, websocket.query_params, "/api/ws/replies",
+                    internal=_is_internal(websocket.headers, websocket.client)):
         await websocket.close(code=4401)
         return
 

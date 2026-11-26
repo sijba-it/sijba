@@ -115,3 +115,17 @@ def test_require_auth_ok_without_webhook_tokens(tmp_path, monkeypatch):
     cfg = load_in(tmp_path, monkeypatch, "")
 
     config.validate_startup_security(cfg)  # no raise
+
+
+def test_authhash_roundtrip():
+    from core import authhash
+    for h in (authhash.hash_sha256("s3cret-token"), authhash.hash_scrypt("correct horse battery")):
+        assert authhash.is_hash(h)
+    assert authhash.verify("s3cret-token", authhash.hash_sha256("s3cret-token"))
+    assert not authhash.verify("other", authhash.hash_sha256("s3cret-token"))
+    sc = authhash.hash_scrypt("correct horse battery")
+    assert authhash.verify("correct horse battery", sc)
+    assert authhash.verify("correct horse battery", sc)  # cached path
+    assert not authhash.verify("wrong", sc)
+    assert not authhash.verify("x", "scrypt$garbage")
+    assert not authhash.is_hash("plain-token")

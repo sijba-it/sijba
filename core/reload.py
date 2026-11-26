@@ -35,6 +35,7 @@ async def reload() -> Dict[str, Any]:
 
         api.configure(
             auth_token=cfg.get("auth_token"),
+            service_token=cfg.get("service_token"),
             webhook_token=cfg.get("webhook_token"),
             config_dir=config_dir,
             upload_dir=api._upload_dir,

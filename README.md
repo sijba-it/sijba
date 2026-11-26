@@ -58,6 +58,8 @@ All options can also be set via env vars: `SIJBA_AUTH_TOKEN`, `SIJBA_WEBHOOK_TOK
 
 Core **exits at startup** if `auth_token` is missing; webhooks without a configured token are rejected (403). For local development set `SIJBA_REQUIRE_AUTH=0` to allow an open API and open webhooks.
 
+**Hashed login.** `auth_token` (and `SIJBA_AUTH_TOKEN`) may hold a hash instead of the secret, so a leaked config or Secret does not leak the login. Clients still send the plain secret as `Authorization: Bearer <secret>`; Core hashes it and compares. Generate: `python -m core.authhash` (random token → prints secret + `sha256$…` hash) or `python -m core.authhash --password` (human password → salted `scrypt$…` hash). Use sha256 only for long random tokens, scrypt for passwords. Plain tokens keep working. A second bearer, `service_token` / `SIJBA_SERVICE_TOKEN` (plain or hash), lets sidecars and connector pods authenticate without the user's login; it is accepted **only for in-cluster requests** (peer is loopback or a private IP, and no `X-Forwarded-*` / `Forwarded` / `X-Real-Ip` / `Cf-*` header, which the ingress adds to everything from outside) and for header auth only (no `?token=`). Sidecars and connector pods call the Service directly, so they qualify.
+
 ---
 
 ## Handler config

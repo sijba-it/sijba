@@ -15,6 +15,7 @@ DEFAULTS: Dict[str, Any] = {
     "port": 8080,
     "max_inject_depth": 5,
     "auth_token": None,
+    "service_token": None,
     "webhook_token": None,
     "log_level": "INFO",
     "log_buffer_size": 1000,
@@ -71,6 +72,7 @@ def load() -> Dict[str, Any]:
 
     env_map = {
         "SIJBA_AUTH_TOKEN": "auth_token",
+        "SIJBA_SERVICE_TOKEN": "service_token",
         "SIJBA_WEBHOOK_TOKEN": "webhook_token",
         "SIJBA_PORT": "port",
         "SIJBA_DB_PATH": "db_path",

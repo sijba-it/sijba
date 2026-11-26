@@ -702,3 +702,52 @@ def test_root_serves_builtin_ui_without_config_ui(client, monkeypatch):
     monkeypatch.delenv("SIJBA_CONFIG_UI_URL", raising=False)
     r = client.get("/", follow_redirects=False)
     assert r.status_code == 200 and "<html" in r.text.lower()
+
+
+def test_hashed_auth_token_accepts_secret_only(tmp_path):
+    from core import authhash
+    api.configure(auth_token=authhash.hash_sha256("real-secret"), webhook_token=None,
+                  config_dir=tmp_path, upload_dir=tmp_path / "up")
+    try:
+        assert api._authorized({"authorization": "Bearer real-secret"}, {}, "t")
+        assert not api._authorized({"authorization": "Bearer wrong"}, {}, "t")
+        # the hash itself is not a credential
+        assert not api._authorized({"authorization": "Bearer " + authhash.hash_sha256("real-secret")}, {}, "t")
+    finally:
+        api.configure(auth_token=None, webhook_token=None, config_dir=tmp_path, upload_dir=tmp_path / "up")
+
+
+def test_service_token_is_a_second_bearer_but_not_a_query_token(tmp_path):
+    from core import authhash
+    api.configure(auth_token=authhash.hash_sha256("login"), service_token="svc-tok", webhook_token=None,
+                  config_dir=tmp_path, upload_dir=tmp_path / "up")
+    try:
+        assert api._authorized({"authorization": "Bearer login"}, {}, "t")
+        assert api._authorized({"authorization": "Bearer svc-tok"}, {}, "t", internal=True)
+        assert not api._authorized({"authorization": "Bearer nope"}, {}, "t", internal=True)
+        assert not api._authorized({}, {"token": "svc-tok"}, "t")
+    finally:
+        api.configure(auth_token=None, webhook_token=None, config_dir=tmp_path, upload_dir=tmp_path / "up")
+
+
+def test_is_internal_needs_private_peer_and_no_proxy_headers():
+    from types import SimpleNamespace as C
+    assert api._is_internal({}, C(host="127.0.0.1"))
+    assert api._is_internal({}, C(host="10.42.3.7")) and api._is_internal({}, C(host="100.64.0.5"))
+    assert not api._is_internal({}, C(host="8.8.8.8"))                     # public peer
+    assert not api._is_internal({"x-forwarded-for": "1.2.3.4"}, C(host="10.42.0.5"))  # via ingress
+    assert not api._is_internal({"cf-ray": "abc"}, C(host="10.42.0.5"))
+    assert not api._is_internal({}, None)
+    assert not api._is_internal({}, C(host="testclient"))
+
+
+def test_service_token_only_for_internal_requests(tmp_path):
+    api.configure(auth_token="login", service_token="svc-tok", webhook_token=None,
+                  config_dir=tmp_path, upload_dir=tmp_path / "up")
+    try:
+        svc = {"authorization": "Bearer svc-tok"}
+        assert not api._authorized(svc, {}, "t")
+        assert api._authorized(svc, {}, "t", internal=True)
+        assert api._authorized({"authorization": "Bearer login"}, {}, "t")
+    finally:
+        api.configure(auth_token=None, webhook_token=None, config_dir=tmp_path, upload_dir=tmp_path / "up")

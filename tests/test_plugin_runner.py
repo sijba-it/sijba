@@ -289,3 +289,46 @@ async def test_router_is_not_offered_itself_as_a_target(tmp_path, db):
     resp = await plugin_runner.invoke(h, {"id": "e1", "source_meta": {}}, tmp_path)
 
     assert resp["pipeline_text"] == ""
+
+
+# ---- restricted exec (hosted installs) ----
+
+def _h(exec_):
+    return {"id": "x", "type": "exec_json", "exec": exec_}
+
+
+def test_exec_unrestricted_by_default(monkeypatch, tmp_path):
+    monkeypatch.delenv("SIJBA_ALLOW_EXEC", raising=False)
+    assert plugin_runner.exec_allowed(_h("/bin/sh"), tmp_path)
+
+
+def test_restricted_exec_allows_only_bundled_plugins(monkeypatch, tmp_path):
+    monkeypatch.setenv("SIJBA_ALLOW_EXEC", "0")
+    ok = lambda e: plugin_runner.exec_allowed(_h(e), tmp_path)
+    assert ok("{sijba_plugins}/regex-router/main.py")
+    assert ok("{sijba_plugins}/llm-router/main.py")
+    assert not ok("{sijba_plugins}/macop/main.py")                 # bundled but not on the list
+    assert not ok("{sijba_plugins}/regex-router/../../bin/sh")     # no escape
+    assert not ok("/bin/sh") and not ok("./my.py") and not ok("")
+
+
+def test_restricted_exec_refused_at_load_and_run(monkeypatch, tmp_path):
+    import asyncio, json
+    import core.handler_loader as hl
+    monkeypatch.setenv("SIJBA_ALLOW_EXEC", "0")
+    (tmp_path / "handlers").mkdir()
+    (tmp_path / "handlers" / "10.0-bad.json").write_text(json.dumps(
+        {"id": "bad", "direction": "inbound", "type": "exec_json", "exec": "/bin/echo"}))
+    errors = []
+    assert hl.load(tmp_path, errors=errors) == [] and "restricted" in errors[0]
+    out = asyncio.run(plugin_runner._exec_json({"id": "bad", "exec": "/bin/echo"}, {}, tmp_path))
+    assert out["_error"].startswith("exec handlers are disabled")
+
+
+def test_server_secrets_not_passed_to_handlers(monkeypatch):
+    monkeypatch.setenv("SIJBA_SERVICE_TOKEN", "svc")
+    monkeypatch.setenv("SIJBA_AUTH_TOKEN", "login")
+    monkeypatch.setenv("KEEP", "yes")
+    env = plugin_runner.resolve_env({"env": {"LEAK": "${SIJBA_SERVICE_TOKEN}", "K": "${KEEP}"}})
+    assert "SIJBA_SERVICE_TOKEN" not in env and "SIJBA_AUTH_TOKEN" not in env
+    assert env["K"] == "yes" and env["LEAK"] == "${SIJBA_SERVICE_TOKEN}"

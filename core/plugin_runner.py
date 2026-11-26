@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any, Dict
 
@@ -19,12 +20,40 @@ _logger = log.get("plugin_runner")
 BUILTIN_DIR = Path(__file__).parent.parent / "plugins-builtin"
 
 
+# Hosted installs set SIJBA_ALLOW_EXEC=0: handlers may then only run the bundled plugins below
+# (not core.yaml, so tenants cannot switch it back on). Self-hosted installs keep the default.
+EXEC_ALLOWED_PLUGINS = ("regex-router", "llm-router", "llm")
+# Never handed to handler subprocesses, whatever the handler's env block says.
+_SECRET_ENV = ("SIJBA_AUTH_TOKEN", "SIJBA_SERVICE_TOKEN", "SIJBA_WEBHOOK_TOKEN")
+
+
+def exec_unrestricted() -> bool:
+    return os.environ.get("SIJBA_ALLOW_EXEC", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def exec_allowed(handler: dict, config_dir: Path) -> bool:
+    """May this exec_json handler run? Always on self-hosted installs; on restricted ones
+    only `{sijba_plugins}/<allowed plugin>/main.py` (path normalised, so `..` cannot escape)."""
+    if exec_unrestricted():
+        return True
+    resolved = Path(os.path.normpath(_resolve_exec(str(handler.get("exec", "")), config_dir)))
+    return (resolved.name == "main.py" and resolved.parent.parent == BUILTIN_DIR
+            and resolved.parent.name in EXEC_ALLOWED_PLUGINS)
+
+
+def _expand(value: str, env: dict) -> str:
+    """`${VAR}` / `$VAR` from `env` (unknown names stay as they are, like os.path.expandvars)."""
+    return re.sub(r"\$(?:\{(\w+)\}|(\w+))",
+                  lambda m: env.get(m.group(1) or m.group(2), m.group(0)), value)
+
+
 def resolve_env(handler: dict) -> dict:
-    """Build the environment for a subprocess: inherit current env, merge handler
-    ``env`` block, expand ``${VAR}`` references from the host environment."""
-    merged = os.environ.copy()
+    """Build the environment for a subprocess: inherit the server's environment minus its own
+    secrets, merge the handler ``env`` block and expand ``${VAR}`` references (also without
+    those secrets, so a handler cannot read them through the expansion)."""
+    merged = {k: v for k, v in os.environ.items() if k not in _SECRET_ENV}
     for key, val in (handler.get("env") or {}).items():
-        merged[key] = os.path.expandvars(val)
+        merged[key] = _expand(val, merged)
     return merged
 
 
@@ -94,6 +123,9 @@ async def _invoke_per_message(handler: Dict[str, Any], envelope: Envelope, confi
 async def _exec_json(handler: dict, envelope: Envelope, config_dir: Path) -> dict:
     """Spawn the plugin, hand it the envelope as JSON on stdin, read a JSON
     response back from stdout."""
+    if not exec_allowed(handler, config_dir):
+        _logger.error(f"exec handler '{handler.get('id')}' refused: exec handlers are restricted on this install")
+        return {"continue": True, "_error": "exec handlers are disabled on this install"}
     exec_path = _resolve_exec(handler.get("exec", ""), config_dir)
     timeout = handler.get("timeout_seconds", 10)
     proc = None

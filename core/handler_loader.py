@@ -8,6 +8,7 @@ from typing import Any, Dict, List
 import jsonschema
 
 import core.log as log
+import core.plugin_runner as plugin_runner
 
 _logger = log.get("handler_loader")
 _SCHEMA_PATH = Path(__file__).parent.parent / "schema" / "handler.schema.json"
@@ -100,6 +101,14 @@ def load(config_dir: Path, errors: List[str] | None = None) -> List[Dict[str, An
             _logger.error(f"Handler {path.name} validation error: {exc.message}")
             if errors is not None:
                 errors.append(f"{path.name}: {exc.message}")
+            continue
+
+        if handler.get("type", "exec_json") == "exec_json" and not plugin_runner.exec_allowed(handler, config_dir):
+            msg = (f"{path.name}: exec handlers are restricted on this install "
+                   f"(only bundled plugins: {', '.join(plugin_runner.EXEC_ALLOWED_PLUGINS)})")
+            _logger.error(msg)
+            if errors is not None:
+                errors.append(msg)
             continue
 
         loaded.append(handler)

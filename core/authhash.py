@@ -31,7 +31,7 @@ _VERIFIED_MAX = 256
 
 
 def is_hash(value: str | None) -> bool:
-    return bool(value) and value.startswith(_PREFIXES)
+    return value is not None and value.startswith(_PREFIXES)
 
 
 def _b64(raw: bytes) -> str:

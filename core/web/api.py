@@ -307,6 +307,32 @@ async def list_webhooks():
     return result
 
 
+MAX_PLUGIN_ATTACHMENTS = 8
+
+
+def _clean_attachments(raw) -> list[dict]:
+    """Attachments a plugin sends with a reply/post: it uploads the file first (POST /api/upload)
+    and names the returned id. Nothing the plugin claims is trusted - the entry is rebuilt from the
+    file on disk, so only real uploads can be referenced and the url is always our own."""
+    import mimetypes
+    out: list[dict] = []
+    for item in (raw if isinstance(raw, list) else [])[:MAX_PLUGIN_ATTACHMENTS]:
+        fid = item.get("id") if isinstance(item, dict) else None
+        try:
+            uuid.UUID(str(fid))
+        except ValueError:
+            continue
+        d = _upload_dir / str(fid)
+        files = [p for p in d.iterdir() if p.is_file()] if d.is_dir() else []
+        if not files:
+            continue
+        f = files[0]
+        out.append({"id": str(fid), "filename": f.name,
+                    "content_type": mimetypes.guess_type(f.name)[0] or "application/octet-stream",
+                    "size": f.stat().st_size, "url": f"/api/upload/{fid}"})
+    return out
+
+
 async def _handle_plugin_reply(msg: dict) -> None:
     """Route a {"type": "reply"} message from a plugin WebSocket back to
     whoever sent the original message — the same delivery the pipeline does
@@ -314,6 +340,7 @@ async def _handle_plugin_reply(msg: dict) -> None:
     envelope_id = msg.get("envelope_id")
     channel_id = msg.get("channel")
     text = msg.get("text", "")
+    attachments = _clean_attachments(msg.get("attachments"))
 
     ctx = registry.pop_pending_reply(envelope_id) if envelope_id else None
     if ctx is None:
@@ -335,6 +362,7 @@ async def _handle_plugin_reply(msg: dict) -> None:
         parent_id=ctx.get("parent_id") or envelope_id,
         handler_id=f"plugin:{channel_id}",
         envelope_id=envelope_id,
+        attachments=attachments or None,
     )
 
 
@@ -409,7 +437,8 @@ async def _handle_plugin_post(plugin_id: Optional[str], msg: dict) -> None:
     channel_id = msg.get("channel")
     text = msg.get("text", "")
     role = "user" if msg.get("role") == "user" else "bot"
-    if not channel_id or not text:
+    attachments = _clean_attachments(msg.get("attachments"))
+    if not channel_id or not (text or attachments):
         return
     if not plugin_id or registry._channel_to_plugin.get(channel_id) != plugin_id:
         _logger.warning(f"post from {plugin_id!r} into foreign channel {channel_id!r} — dropped")
@@ -420,14 +449,17 @@ async def _handle_plugin_post(plugin_id: Optional[str], msg: dict) -> None:
         transcript.append(
             chat_id=channel_id, channel=channel_id, role=role, text=text,
             handler_id=None if role == "user" else handler_id, source=source,
+            attachments=attachments or None,
         )
     except Exception as exc:
         _logger.warning(f"transcript append (post) failed: {exc}")
     if role == "user":
-        state.broadcast_reply({"type": "user_message", "text": text, "source": source, "channel": channel_id})
+        state.broadcast_reply({"type": "user_message", "text": text, "source": source, "channel": channel_id,
+                               **({"attachments": attachments} if attachments else {})})
     else:
         state.broadcast_reply({"type": "reply", "text": text, "source": source,
-                               "channel": channel_id, "handler_id": handler_id})
+                               "channel": channel_id, "handler_id": handler_id,
+                               **({"attachments": attachments} if attachments else {})})
     _logger.info(f"[plugin:{channel_id}] post {role} ({len(text)} chars)")
 
 
@@ -444,7 +476,8 @@ async def plugin_ws(websocket: WebSocket):
       server -> client: {"type": "message", "channel", "payload": {...}}    (routed message;
                           re-sent on channel re-register if no final reply yet)
       client -> server: {"type": "reply_chunk", "channel", "envelope_id", "text"} (0+, streamed)
-      client -> server: {"type": "reply", "channel", "envelope_id", "text", "continue"} (final, once;
+      client -> server: {"type": "reply", "channel", "envelope_id", "text", "continue", "attachments"?} (final, once;
+                          attachments = [{"id"}] of files the plugin uploaded via POST /api/upload;
                           clears Core's pending redelivery entry)
       client -> server: {"type": "channel_update", "channel_id", "metadata"}  (merged into channel metadata)
       client -> server: {"type": "inject", "channel", "target", "text"}     (new message *from*

@@ -751,3 +751,49 @@ def test_service_token_only_for_internal_requests(tmp_path):
         assert api._authorized({"authorization": "Bearer login"}, {}, "t")
     finally:
         api.configure(auth_token=None, webhook_token=None, config_dir=tmp_path, upload_dir=tmp_path / "up")
+
+
+# ---- plugin replies with attachments (generated images) ----
+
+def _fake_upload(tmp_path, name="plan.jpg", data=b"\xff\xd8jpg"):
+    import uuid as _uuid
+    fid = str(_uuid.uuid4())
+    d = tmp_path / "up" / fid
+    d.mkdir(parents=True)
+    (d / name).write_bytes(data)
+    api._upload_dir = tmp_path / "up"
+    return fid
+
+
+async def test_plugin_reply_carries_attachments_live_and_in_transcript(db, replies, tmp_path):
+    fid = _fake_upload(tmp_path)
+    register_channel("cursor", "projekt-a")
+    await registry.send_to_channel("projekt-a", {"envelope_id": "e1"},
+                                   {"source": "web", "source_meta": {"chat_id": "web"}, "channel": "projekt-a"})
+    await api._handle_plugin_reply({
+        "type": "reply", "channel": "projekt-a", "envelope_id": "e1", "text": "hier das bild",
+        # content_type / url claimed by the plugin are ignored: rebuilt from the file
+        "attachments": [{"id": fid, "content_type": "text/html", "url": "http://evil/x"},
+                        {"id": "not-a-uuid"}, {"id": "00000000-0000-0000-0000-000000000000"}]})
+    att = replies.drain()[0]["attachments"]
+    assert att == [{"id": fid, "filename": "plan.jpg", "content_type": "image/jpeg",
+                    "size": 5, "url": f"/api/upload/{fid}"}]
+    assert transcript.list_messages("web", "projekt-a")[0]["attachments"] == att
+
+
+async def test_plugin_reply_with_only_an_attachment_is_kept(db, replies, tmp_path):
+    fid = _fake_upload(tmp_path)
+    register_channel("cursor", "projekt-a")
+    await registry.send_to_channel("projekt-a", {"envelope_id": "e1"},
+                                   {"source": "web", "source_meta": {"chat_id": "web"}, "channel": "projekt-a"})
+    await api._handle_plugin_reply({"type": "reply", "channel": "projekt-a", "envelope_id": "e1",
+                                    "text": "", "attachments": [{"id": fid}]})
+    assert transcript.list_messages("web", "projekt-a")[0]["attachments"][0]["id"] == fid
+
+
+async def test_plugin_post_with_attachment(db, replies, tmp_path):
+    fid = _fake_upload(tmp_path)
+    register_channel("remote-control-a", "remote-control:a")
+    await api._handle_plugin_post("remote-control-a", {
+        "type": "post", "channel": "remote-control:a", "role": "bot", "text": "", "attachments": [{"id": fid}]})
+    assert replies.drain()[0]["attachments"][0]["filename"] == "plan.jpg"

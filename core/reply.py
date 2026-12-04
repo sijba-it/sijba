@@ -40,6 +40,7 @@ def deliver(
     depth: int = 0,
     event: str = "reply",
     final: bool = True,
+    attachments: Optional[list] = None,
 ) -> None:
     """Send a reply out every way it needs to go.
 
@@ -82,9 +83,10 @@ def deliver(
             "source_meta": source_meta,
             "channel": channel,
             "in_pipeline": mirror_pipeline,
+            **({"attachments": attachments} if attachments else {}),
         })
 
-    if not final or not text:
+    if not final or not (text or attachments):
         return
 
     # Mirror into the shared pipeline-activity stream so the Pipeline / per-
@@ -99,6 +101,7 @@ def deliver(
                 handler_id=handler_id,
                 envelope_id=envelope_id,
                 source=source,
+                attachments=attachments,
             )
         except Exception as exc:
             _logger.warning(f"transcript append (pipeline mirror, bot) failed: {exc}")
@@ -116,6 +119,7 @@ def deliver(
             handler_id=handler_id,
             envelope_id=envelope_id,
             source=source,
+            attachments=attachments,
         )
     except Exception as exc:
         _logger.warning(f"transcript append (bot) failed: {exc}")

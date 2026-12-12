@@ -471,6 +471,8 @@ async def _handle_plugin_post(plugin_id: Optional[str], msg: dict) -> None:
                                "channel": channel_id, "handler_id": handler_id,
                                **({"parent_id": parent_id} if parent_id else {}),
                                **({"attachments": attachments} if attachments else {})})
+        # Posts bypass reply.deliver (Remote Control channels answer this way), so notify here too.
+        push.notify_reply(channel=channel_id, source=source, text=text)
     _logger.info(f"[plugin:{channel_id}] post {role} ({len(text)} chars)")
 
 

@@ -107,3 +107,18 @@ def test_http_api(tmp_path, db, sent):
         assert c.get("/api/push").json()["endpoints"] == []
     with TestClient(api.app) as anon:
         assert anon.put("/api/push/settings", json={}).status_code in (401, 403)
+
+
+async def test_plugin_post_notifies_but_ephemeral_progress_does_not(db, sent):
+    import core.web.api as api
+    from conftest import register_channel
+    register_channel("rc-a", "remote-control:a")
+    push.add_endpoint("iphone", URL)
+    push.set_channel("remote-control:a", True)
+    await api._handle_plugin_post("rc-a", {"channel": "remote-control:a", "role": "bot",
+                                           "text": "thinking", "ephemeral": True, "parent_id": "t1"})
+    await api._handle_plugin_post("rc-a", {"channel": "remote-control:a", "role": "user", "text": "vom handy"})
+    assert sent == []
+    await api._handle_plugin_post("rc-a", {"channel": "remote-control:a", "role": "bot",
+                                           "text": "fertig", "parent_id": "t1"})
+    assert len(sent) == 1

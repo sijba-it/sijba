@@ -67,9 +67,31 @@ def sink(hid: str = "pushover", sources: list | None = None) -> dict:
 # Nothing took it
 # ------------------------------------------------------------------
 
-async def test_message_nobody_took_is_retried(invoked):
+async def test_webhook_reply_without_any_outbound_handler_is_not_a_failure(invoked):
+    """Nobody set up Pushover/Telegram/... for this webhook: the app (live + transcript) is its
+    return path. Retrying, then flagging "not delivered", would mark every answer."""
+    await pipeline.process_outbound(outbound(source="webhook:pebble"))
+
+    assert invoked == []
+
+
+async def test_webhook_reply_is_retried_when_a_handler_for_it_is_down(invoked):
+    """The restart window: a handler IS configured for this source, it just is not answering."""
+    import core.state as state
+
+    install(sink())
+    state.handler_states["pushover"] = "stopped"
+
     with pytest.raises(queue.Retry):
         await pipeline.process_outbound(outbound())
+
+    assert invoked == []
+
+
+async def test_handler_for_another_source_does_not_make_this_one_a_failure(invoked):
+    install(sink(sources=["webhook:voice"]))
+
+    await pipeline.process_outbound(outbound(source="webhook:pebble"))
 
     assert invoked == []
 
@@ -116,13 +138,17 @@ async def test_handler_that_failed_to_invoke_does_not_count(invoked):
 
 
 async def test_handler_registered_after_the_message_still_gets_it(invoked):
-    """The restart window: the message is queued while nothing is registered,
-    and delivered on a later attempt once the handler is back."""
+    """The restart window: the message is queued while the handler is down, and delivered
+    on a later attempt once it is back."""
+    import core.state as state
+
+    install(sink())
+    state.handler_states["pushover"] = "stopped"
     env = outbound()
     with pytest.raises(queue.Retry):
         await pipeline.process_outbound(env)
 
-    install(sink())
+    state.handler_states["pushover"] = "healthy"
     await pipeline.process_outbound(env)
 
     assert invoked == ["pushover"]

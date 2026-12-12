@@ -453,6 +453,17 @@ async def process_inbound(envelope: Envelope) -> None:
     await _run("inbound", envelope)
 
 
+def _app_is_the_return_path(envelope: Envelope) -> bool:
+    """Webhook reply with no outbound handler configured for its source (registered handlers
+    count even while stopped or unhealthy: a restart window must stay a retry)."""
+    if not str(envelope.get("source", "")).startswith("webhook"):
+        return False
+    target = envelope.get("_respond_target", "source")
+    if target and target != "source":
+        return False
+    return not _outbound_handlers_for(envelope)
+
+
 async def process_outbound(envelope: Envelope) -> None:
     src = envelope.get("source", "?")
     text = (envelope.get("pipeline_text") or "")[:80]
@@ -460,6 +471,13 @@ async def process_outbound(envelope: Envelope) -> None:
     delivered = await _run("outbound", envelope)
 
     if delivered or not expects_outbound_delivery(envelope):
+        return
+
+    # A webhook source nobody set an outbound handler up for (no Pushover, no Telegram, ...):
+    # its reply is shown in the app (live + transcript, see reply.deliver) and that is the
+    # whole return path. Not a failure - marking it "not delivered" would flag every answer.
+    # A handler that IS set up for the source but is down right now still counts as a failure.
+    if _app_is_the_return_path(envelope):
         return
 
     # Nobody took it. Hand it back to the queue instead of letting the worker

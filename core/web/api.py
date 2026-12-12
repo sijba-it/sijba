@@ -894,6 +894,11 @@ async def push_state():
     }
 
 
+@app.post("/api/push/test", dependencies=[Depends(_check_auth)])
+async def push_test():
+    return {"results": await asyncio.to_thread(push.send_test)}
+
+
 @app.put("/api/push/endpoints/{device_id}", dependencies=[Depends(_check_auth)])
 async def push_set_endpoint(device_id: str, request: Request):
     body = await request.json()

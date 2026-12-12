@@ -122,3 +122,35 @@ async def test_plugin_post_notifies_but_ephemeral_progress_does_not(db, sent):
     await api._handle_plugin_post("rc-a", {"channel": "remote-control:a", "role": "bot",
                                            "text": "fertig", "parent_id": "t1"})
     assert len(sent) == 1
+
+
+def test_send_test_reports_per_device(db, sent):
+    assert push.send_test() == []
+    push.add_endpoint("a", URL, "iPhone")
+    push.add_endpoint("b", "https://push.sijba.eu/p/zzz", "iPad")
+    r = push.send_test()
+    assert [(x["id"], x["ok"]) for x in r] == [("a", True), ("b", True)]
+    assert sent[0][1]["title"] == "SIJBA · Test"
+    sent.codes["code"] = 410
+    r = push.send_test()
+    assert not any(x["ok"] for x in r) and "gone" in r[0]["detail"]
+    assert push.endpoints() == {}
+
+
+def test_send_test_survives_network_errors(db, monkeypatch):
+    def boom(url, payload):
+        raise OSError("down")
+    monkeypatch.setattr(push, "_post", boom)
+    push.add_endpoint("a", URL)
+    r = push.send_test()
+    assert r[0]["ok"] is False and "not reachable" in r[0]["detail"]
+    assert "a" in push.endpoints()  # a network error must not delete the endpoint
+
+
+def test_http_test_route(tmp_path, db, sent):
+    api.configure(auth_token="tok", webhook_token="hook", config_dir=tmp_path, upload_dir=tmp_path)
+    push.add_endpoint("iphone", URL, "iPhone")
+    with TestClient(api.app) as c:
+        c.headers.update({"Authorization": "Bearer tok"})
+        res = c.post("/api/push/test").json()["results"]
+        assert res == [{"id": "iphone", "name": "iPhone", "ok": True, "detail": "sent"}]

@@ -141,3 +141,31 @@ def notify_reply(*, channel: Optional[str], source: Optional[str], text: str) ->
         _pool.submit(_send_all, eps, payload)
     except Exception as exc:
         _logger.warning(f"push notify failed: {exc}")
+
+
+def send_test() -> list[dict]:
+    """Send a test notification to every registered device and report what happened per device
+    (used by the app's "Send test push" button). Blocking: call from a thread."""
+    out = []
+    payload = {"title": "SIJBA · Test", "body": "Test notification", "collapse_id": "test",
+               "data": {"channel": "test"}}
+    for device_id, ep in endpoints().items():
+        row = {"id": device_id, "name": ep.get("name", ""), "ok": False, "detail": ""}
+        out.append(row)
+        url = ep.get("url")
+        if not valid_url(url):
+            row["detail"] = "endpoint URL is not an allowed relay URL"
+            continue
+        try:
+            code = _post(url, payload)
+        except Exception as exc:
+            row["detail"] = f"relay not reachable: {exc}"[:200]
+            continue
+        if code == 410:
+            remove_endpoint(device_id)
+            row["detail"] = "device is gone, endpoint removed - register again"
+        elif code < 300:
+            row["ok"], row["detail"] = True, "sent"
+        else:
+            row["detail"] = f"relay answered {code}"
+    return out

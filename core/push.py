@@ -107,7 +107,7 @@ def _post(url: str, payload: dict) -> int:
 def _send_all(eps: Dict[str, dict], payload: dict) -> None:
     for device_id, ep in eps.items():
         url = ep.get("url")
-        if not valid_url(url):
+        if not isinstance(url, str) or not valid_url(url):
             continue
         try:
             code = _post(url, payload)
@@ -153,7 +153,7 @@ def send_test() -> list[dict]:
         row = {"id": device_id, "name": ep.get("name", ""), "ok": False, "detail": ""}
         out.append(row)
         url = ep.get("url")
-        if not valid_url(url):
+        if not isinstance(url, str) or not valid_url(url):
             row["detail"] = "endpoint URL is not an allowed relay URL"
             continue
         try:

@@ -470,6 +470,7 @@ async def test_plugin_post_ephemeral_is_live_only_and_final_carries_parent_id(db
     events = replies.drain()
     assert [(e["type"], e["text"], e.get("parent_id")) for e in events] == [
         ("reply_chunk", "_[thinking…]_", "t1"), ("reply", "fertig", "t1")]
+    assert events[0].get("ephemeral") is True and "ephemeral" not in events[1]
     msgs = transcript.list_messages("remote-control:a", "remote-control:a")
     assert [m["text"] for m in msgs] == ["fertig"], "only the final text is stored"
 

@@ -453,7 +453,7 @@ async def _handle_plugin_post(plugin_id: Optional[str], msg: dict) -> None:
         # A live progress line ("thinking…", a tool call): streamed into a bubble keyed by parent_id, like a
         # reply_chunk, and never persisted. The final post with the same parent_id replaces it in the app.
         state.broadcast_reply({"type": "reply_chunk", "text": text, "source": source, "channel": channel_id,
-                               "handler_id": handler_id, "parent_id": parent_id})
+                               "handler_id": handler_id, "parent_id": parent_id, "ephemeral": True})
         return
     try:
         transcript.append(

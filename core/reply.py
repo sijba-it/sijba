@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import Optional
 
 import core.log as log
+import core.push as push
 import core.registry as registry
 import core.state as state
 import core.transcript as transcript
@@ -88,6 +89,9 @@ def deliver(
 
     if not final or not (text or attachments):
         return
+
+    # Phone/watch notification, only for channels the user switched on (core/push.py).
+    push.notify_reply(channel=channel, source=source, text=text)
 
     # Mirror into the shared pipeline-activity stream so the Pipeline / per-
     # webhook tiles show the reply too, not just the plugin-channel thread.

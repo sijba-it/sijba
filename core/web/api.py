@@ -20,6 +20,7 @@ import core.config as config
 import core.log as log
 import core.channel_permissions as channel_permissions
 import core.msg_queue as queue
+import core.push as push
 import core.registry as registry
 import core.reply as reply
 import core.state as state
@@ -865,3 +866,50 @@ async def store_delete(namespace: str, key: str):
 async def store_clear(namespace: str):
     n = store.clear_ns(namespace)
     return {"namespace": namespace, "deleted": n}
+
+
+# ------------------------------------------------------------------
+# Push notification settings (the app registers its klopf endpoint here)
+# ------------------------------------------------------------------
+
+@app.get("/api/push", dependencies=[Depends(_check_auth)])
+async def push_state():
+    return {
+        "endpoints": [{"id": k, "name": v.get("name", "")} for k, v in push.endpoints().items()],
+        "channels": push.channels(),
+        "settings": push.settings(),
+        "relay_hosts": sorted(push.relay_hosts()),
+    }
+
+
+@app.put("/api/push/endpoints/{device_id}", dependencies=[Depends(_check_auth)])
+async def push_set_endpoint(device_id: str, request: Request):
+    body = await request.json()
+    try:
+        push.add_endpoint(device_id, body.get("url"), body.get("name", ""))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    return {"status": "ok"}
+
+
+@app.delete("/api/push/endpoints/{device_id}", dependencies=[Depends(_check_auth)])
+async def push_delete_endpoint(device_id: str):
+    push.remove_endpoint(device_id)
+    return {"status": "deleted"}
+
+
+@app.put("/api/push/channels/{key:path}", dependencies=[Depends(_check_auth)])
+async def push_set_channel(key: str, request: Request):
+    body = await request.json()
+    try:
+        push.set_channel(key, bool(body.get("enabled")))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    return {"status": "ok"}
+
+
+@app.put("/api/push/settings", dependencies=[Depends(_check_auth)])
+async def push_set_settings(request: Request):
+    body = await request.json()
+    push.set_settings(include_text=bool(body.get("include_text")))
+    return {"status": "ok"}

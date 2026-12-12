@@ -431,7 +431,9 @@ async def _handle_plugin_reply_chunk(msg: dict) -> None:
 async def _handle_plugin_post(plugin_id: Optional[str], msg: dict) -> None:
     """Route a {"type": "post"} message: something that happened in the
     plugin's own channel without a sijba message behind it — e.g. a prompt
-    typed into a Remote Control session on the phone, and its answer. Shown
+    typed into a Remote Control session on the phone, and its answer. With
+    `ephemeral` + `parent_id` a bot post is only a live progress delta (not
+    stored); a later post with the same `parent_id` replaces it. Shown
     in that channel's thread (persisted + live), never routed anywhere else:
     unlike `inject` it starts no turn, so no can_inject gate — but a plugin
     may only post into a channel it registered itself."""
@@ -446,6 +448,13 @@ async def _handle_plugin_post(plugin_id: Optional[str], msg: dict) -> None:
         return
     source = str(msg.get("source") or "plugin")
     handler_id = f"plugin:{channel_id}"
+    parent_id = str(msg["parent_id"]) if msg.get("parent_id") else None
+    if msg.get("ephemeral") and role == "bot" and parent_id:
+        # A live progress line ("thinking…", a tool call): streamed into a bubble keyed by parent_id, like a
+        # reply_chunk, and never persisted. The final post with the same parent_id replaces it in the app.
+        state.broadcast_reply({"type": "reply_chunk", "text": text, "source": source, "channel": channel_id,
+                               "handler_id": handler_id, "parent_id": parent_id})
+        return
     try:
         transcript.append(
             chat_id=channel_id, channel=channel_id, role=role, text=text,
@@ -460,6 +469,7 @@ async def _handle_plugin_post(plugin_id: Optional[str], msg: dict) -> None:
     else:
         state.broadcast_reply({"type": "reply", "text": text, "source": source,
                                "channel": channel_id, "handler_id": handler_id,
+                               **({"parent_id": parent_id} if parent_id else {}),
                                **({"attachments": attachments} if attachments else {})})
     _logger.info(f"[plugin:{channel_id}] post {role} ({len(text)} chars)")
 

@@ -459,6 +459,21 @@ async def test_plugin_post_shows_in_own_channel_thread(db, replies):
     assert [(m["role"], m["text"]) for m in msgs] == [("user", "vom handy"), ("bot", "antwort")]
 
 
+async def test_plugin_post_ephemeral_is_live_only_and_final_carries_parent_id(db, replies):
+    register_channel("remote-control-a", "remote-control:a")
+
+    await api._handle_plugin_post("remote-control-a", {
+        "channel": "remote-control:a", "role": "bot", "text": "_[thinking…]_", "ephemeral": True, "parent_id": "t1"})
+    await api._handle_plugin_post("remote-control-a", {
+        "channel": "remote-control:a", "role": "bot", "text": "fertig", "parent_id": "t1"})
+
+    events = replies.drain()
+    assert [(e["type"], e["text"], e.get("parent_id")) for e in events] == [
+        ("reply_chunk", "_[thinking…]_", "t1"), ("reply", "fertig", "t1")]
+    msgs = transcript.list_messages("remote-control:a", "remote-control:a")
+    assert [m["text"] for m in msgs] == ["fertig"], "only the final text is stored"
+
+
 async def test_plugin_post_into_a_foreign_channel_is_dropped(db, replies):
     register_channel("cursor-a", "cursor:a")
     register_channel("remote-control-b", "remote-control:b")

@@ -121,6 +121,23 @@ def _send_all(eps: Dict[str, dict], payload: dict) -> None:
             _logger.warning(f"push to {device_id}: relay answered {code}")
 
 
+_FENCE = re.compile(r"```.*?```", re.S)
+_MD = re.compile(r"(\*\*|__|`|^#+\s*|^>\s*|^[-*]\s+)", re.M)
+
+
+def preview(text: str, limit: int = 180) -> str:
+    """Notification body from a reply: code blocks collapsed, markdown marks and line breaks
+    removed, cut at a word boundary."""
+    t = _FENCE.sub(" [code] ", text or "")
+    t = _MD.sub("", t)
+    t = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", t)  # [label](url) -> label
+    t = " ".join(t.split())
+    if len(t) <= limit:
+        return t
+    cut = t[:limit].rsplit(" ", 1)[0] or t[:limit]
+    return cut.rstrip(" ,.;:-") + "…"
+
+
 def notify_reply(*, channel: Optional[str], source: Optional[str], text: str) -> None:
     """Called for every final reply; sends only if the user switched this channel on."""
     try:
@@ -131,7 +148,7 @@ def notify_reply(*, channel: Optional[str], source: Optional[str], text: str) ->
         eps = endpoints()
         if not eps:
             return
-        body = (text or "").strip()[:140] if settings()["include_text"] else "New reply"
+        body = preview(text) if settings()["include_text"] else "New reply"
         payload = {
             "title": f"SIJBA · {key}",
             "body": body or "New reply",

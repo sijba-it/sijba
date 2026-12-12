@@ -154,3 +154,13 @@ def test_http_test_route(tmp_path, db, sent):
         c.headers.update({"Authorization": "Bearer tok"})
         res = c.post("/api/push/test").json()["results"]
         assert res == [{"id": "iphone", "name": "iPhone", "ok": True, "detail": "sent"}]
+
+
+def test_preview_cleans_markdown_and_cuts_at_a_word():
+    assert push.preview("**Fertig**: `ls` lief.\n\n- eins\n- zwei") == "Fertig: ls lief. eins zwei"
+    assert push.preview("vorher ```py\nprint(1)\n``` nachher") == "vorher [code] nachher"
+    assert push.preview("siehe [die Doku](https://x.example/a) bitte") == "siehe die Doku bitte"
+    long = "wort " * 100
+    out = push.preview(long, limit=22)
+    assert out == "wort wort wort wort…" and len(out) <= 23
+    assert push.preview("") == ""

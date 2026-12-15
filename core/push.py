@@ -152,7 +152,7 @@ def notify_reply(*, channel: Optional[str], source: Optional[str], text: str) ->
         payload = {
             "title": f"SIJBA · {key}",
             "body": body or "New reply",
-            "collapse_id": key[:64],
+            # no collapse_id: a replacing notification is not shown by many smartwatches, so every reply is its own
             "data": {"channel": key},
         }
         _pool.submit(_send_all, eps, payload)
@@ -164,7 +164,7 @@ def send_test() -> list[dict]:
     """Send a test notification to every registered device and report what happened per device
     (used by the app's "Send test push" button). Blocking: call from a thread."""
     out = []
-    payload = {"title": "SIJBA · Test", "body": "Test notification", "collapse_id": "test",
+    payload = {"title": "SIJBA · Test", "body": "Test notification",
                "data": {"channel": "test"}}
     for device_id, ep in endpoints().items():
         row = {"id": device_id, "name": ep.get("name", ""), "ok": False, "detail": ""}
